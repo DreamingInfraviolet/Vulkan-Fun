@@ -1,17 +1,52 @@
 use vulkano::instance::Instance;
-use vulkano::instance::InstanceExtensions;
 use vulkano::instance::PhysicalDevice;
 use vulkano::device::Device;
-use vulkano::device::DeviceExtensions;
-use vulkano::device::Features;
 use vulkano::buffer::BufferUsage;
 use vulkano::buffer::CpuAccessibleBuffer;
 use vulkano::command_buffer::AutoCommandBufferBuilder;
+use vulkano::swapchain::{self, Swapchain, SurfaceTransform, PresentMode};
+use vulkano::pipeline::GraphicsPipeline;
+use vulkano::framebuffer::Subpass;
+use vulkano_shaders;
 use vulkano_win::VkSurfaceBuild;
 use winit::EventsLoop;
 use winit::WindowBuilder;
 use winit::dpi::LogicalSize;
-use vulkano::swapchain::{self, Swapchain, SurfaceTransform, PresentMode};
+
+#[derive(Default, Copy, Clone)]
+struct Vertex {
+    position: [f32; 2],
+}
+
+vulkano::impl_vertex!(Vertex, position);
+
+mod vs {
+    vulkano_shaders::shader!{
+        ty: "vertex",
+        src: "
+            #version 450
+
+            layout(location = 0) in vec2 position;
+
+            void main() {
+                gl_Position = vec4(position, 0.0, 1.0);
+            }"
+    }
+}
+
+mod fs {
+    vulkano_shaders::shader!{
+        ty: "fragment",
+        src: "
+            #version 450
+
+            layout(location = 0) out vec4 f_color;
+
+            void main() {
+                f_color = vec4(1.0, 0.0, 0.0, 1.0);
+            }"
+    }
+}
 
 
 fn main() {
@@ -55,12 +90,38 @@ fn main() {
                                       .with_decorations(true)
                                       .build_vk_surface(&events_loop, instance.clone()).unwrap();
 
-    let caps = surface.capabilities(physical_device).expect("failed to get surface capabilities");
 
+    let vertex1 = Vertex { position: [-0.5, -0.5] };
+    let vertex2 = Vertex { position: [ 0.0,  0.5] };
+    let vertex3 = Vertex { position: [ 0.5, -0.25] };
+    let vertex_buffer = CpuAccessibleBuffer::from_iter(device.clone(),
+                                                       BufferUsage::all(),
+                                                       vec![vertex1, vertex2, vertex3].into_iter()).unwrap();
+
+    let vs = vs::Shader::load(device.clone()).expect("failed to create shader module");
+    let fs = fs::Shader::load(device.clone()).expect("failed to create shader module");
+
+    let pipeline = Arc::new(GraphicsPipeline::start()
+    // Defines what kind of vertex input is expected.
+    .vertex_input_single_buffer::<Vertex>()
+    // The vertex shader.
+    .vertex_shader(vs.main_entry_point(), ())
+    // Defines the viewport (explanations below).
+    .viewports_dynamic_scissors_irrelevant(1)
+    // The fragment shader.
+    .fragment_shader(fs.main_entry_point(), ())
+    // This graphics pipeline object concerns the first pass of the render pass.
+    .render_pass(Subpass::from(render_pass.clone(), 0).unwrap())
+    // Now that everything is specified, we call `build`.
+    .build(device.clone())
+    .unwrap());
+
+    // I was here... http://vulkano.rs/guide/graphics-pipeline-creation
+
+    let caps = surface.capabilities(physical_device).expect("failed to get surface capabilities");
     let dimensions = caps.current_extent.unwrap_or([1280, 1024]);
     let alpha = caps.supported_composite_alpha.iter().next().unwrap();
     let format = caps.supported_formats[0].0;
-
 
     let (swapchain, images) = Swapchain::new(device.clone(), surface.clone(),
         caps.min_image_count, format, dimensions, 1, caps.supported_usage_flags, &queue,
